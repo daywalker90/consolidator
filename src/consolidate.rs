@@ -26,6 +26,7 @@ use serde_json::json;
 use tokio::{task, time};
 
 use crate::{
+    ActiveJob,
     OPT_CONSOLIDATE_FEE_MULTI,
     OPT_CONSOLIDATE_INTERVAL,
     OPT_CONSOLIDATE_PERSIST,
@@ -88,21 +89,28 @@ fn estimate_input_weight(scriptpubkey_hex: &str, redeemscript_hex: Option<&str>)
     }
 }
 
+fn lock_conflict_err(active: ActiveJob) -> anyhow::Error {
+    match active {
+        ActiveJob::Consolidate => anyhow!("Already have a consolidate running!"),
+        ActiveJob::ConsolidateBelow => anyhow!("Already have a consolidate-below running!"),
+    }
+}
+
 pub async fn consolidate(
     plugin: Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
     {
-        let mut is_running = plugin.state().consolidate_lock.lock().unwrap();
-        if *is_running {
-            return Err(anyhow!("Already have a consolidate-below running!"));
+        let mut active = plugin.state().consolidate_lock.lock().unwrap();
+        if let Some(job) = *active {
+            return Err(lock_conflict_err(job));
         }
-        *is_running = true;
+        *active = Some(ActiveJob::Consolidate);
     }
 
     let result = consolidate_inner(&plugin, args).await;
 
-    *plugin.state().consolidate_lock.lock().unwrap() = false;
+    *plugin.state().consolidate_lock.lock().unwrap() = None;
     result
 }
 
@@ -226,11 +234,11 @@ pub async fn consolidate_below(
     .await?;
 
     let mut cancel_rx = {
-        let mut is_running = plugin.state().consolidate_lock.lock().unwrap();
-        if *is_running {
-            return Err(anyhow!("Already have a consolidate-below running!"));
+        let mut active = plugin.state().consolidate_lock.lock().unwrap();
+        if let Some(job) = *active {
+            return Err(lock_conflict_err(job));
         }
-        *is_running = true;
+        *active = Some(ActiveJob::ConsolidateBelow);
         plugin.state().consolidate_cancel.send(false).unwrap();
         plugin.state().below_running.send(true).unwrap();
         plugin.state().consolidate_cancel.subscribe()
@@ -238,7 +246,7 @@ pub async fn consolidate_below(
 
     if plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap() {
         if let Err(e) = save_consolidate(&mut rpc, args.clone()).await {
-            *plugin.state().consolidate_lock.lock().unwrap() = false;
+            *plugin.state().consolidate_lock.lock().unwrap() = None;
             let _ = plugin.state().below_running.send(false);
             return Err(e);
         }
@@ -253,7 +261,7 @@ pub async fn consolidate_below(
             if *cancel_rx.borrow_and_update() {
                 log::info!("consolidate_below CANCELED");
                 _ = del_consolidate(&mut rpc).await;
-                *plugin.state().consolidate_lock.lock().unwrap() = false;
+                *plugin.state().consolidate_lock.lock().unwrap() = None;
                 let _ = plugin.state().below_running.send(false);
                 break;
             }
@@ -310,7 +318,7 @@ pub async fn consolidate_below(
                     Ok(o) => {
                         log::info!("consolidate_below: SUCCESS: {o}");
                         _ = del_consolidate(&mut rpc).await;
-                        *plugin.state().consolidate_lock.lock().unwrap() = false;
+                        *plugin.state().consolidate_lock.lock().unwrap() = None;
                         let _ = plugin.state().below_running.send(false);
                         break;
                     }
