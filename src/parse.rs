@@ -4,20 +4,18 @@ use cln_rpc::model::responses::FeeratesPerkb;
 
 use crate::{OPT_CONSOLIDATE_FEE_MULTI, OPT_CONSOLIDATE_INTERVAL, OPT_FEE_BLOCKCOUNT, PluginState};
 
-pub fn parse_consolidate_args(
-    args: &serde_json::Value,
-    feerates: &FeeratesPerkb,
-) -> Result<(u32, usize), Error> {
+fn parse_raw_args(args: &serde_json::Value) -> Result<(Option<u32>, usize), Error> {
     let (feerate, min_utxos_count) = match args {
         serde_json::Value::Array(fra) => {
             if fra.len() > 2 {
                 return Err(anyhow!("Too many arguments!"));
             }
             let feerate = if let Some(afr) = fra.first() {
-                u32::try_from(afr.as_u64().ok_or(anyhow!("Not a valid feerate number"))?)?
+                Some(u32::try_from(
+                    afr.as_u64().ok_or(anyhow!("Not a valid feerate number"))?,
+                )?)
             } else {
-                get_blockcount_feerate(feerates, OPT_FEE_BLOCKCOUNT)
-                    .context("No feerate provided by user and no feerate provided by CLN")?
+                None
             };
             let min_utxos_count = if let Some(muc) = fra.get(1) {
                 usize::try_from(
@@ -31,10 +29,11 @@ pub fn parse_consolidate_args(
         }
         serde_json::Value::Object(fro) => {
             let feerate = if let Some(ofr) = fro.get("feerate") {
-                u32::try_from(ofr.as_u64().ok_or(anyhow!("Not a valid feerate number"))?)?
+                Some(u32::try_from(
+                    ofr.as_u64().ok_or(anyhow!("Not a valid feerate number"))?,
+                )?)
             } else {
-                get_blockcount_feerate(feerates, OPT_FEE_BLOCKCOUNT)
-                    .context("No feerate provided by user and no feerate provided by CLN")?
+                None
             };
             let min_utxos_count = if let Some(muc) = fro.get("min_utxos") {
                 usize::try_from(
@@ -53,6 +52,20 @@ pub fn parse_consolidate_args(
         return Err(anyhow!("min_utxos must be at least 2"));
     }
 
+    Ok((feerate, min_utxos_count))
+}
+
+pub fn parse_consolidate_args(
+    args: &serde_json::Value,
+    feerates: &FeeratesPerkb,
+) -> Result<(u32, usize), Error> {
+    let (feerate, min_utxos_count) = parse_raw_args(args)?;
+    let feerate = match feerate {
+        Some(fr) => fr,
+        None => get_blockcount_feerate(feerates, OPT_FEE_BLOCKCOUNT)
+            .context("No feerate provided by user and no feerate provided by CLN")?,
+    };
+
     if feerate < feerates.min_acceptable {
         return Err(anyhow!(
             "Feerate {}perkb is below min_acceptable of {}perkb",
@@ -68,6 +81,19 @@ pub fn parse_consolidate_args(
         ));
     }
 
+    Ok((feerate, min_utxos_count))
+}
+
+pub fn parse_consolidate_below_args(
+    args: &serde_json::Value,
+    feerates: &FeeratesPerkb,
+) -> Result<(u32, usize), Error> {
+    let (feerate, min_utxos_count) = parse_raw_args(args)?;
+    let feerate = match feerate {
+        Some(fr) => fr,
+        None => get_blockcount_feerate(feerates, OPT_FEE_BLOCKCOUNT)
+            .context("No feerate provided by user and no feerate provided by CLN")?,
+    };
     Ok((feerate, min_utxos_count))
 }
 
