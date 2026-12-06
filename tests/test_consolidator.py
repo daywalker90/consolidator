@@ -259,6 +259,178 @@ def test_consolidate_blocks_during_below(node_factory, get_plugin):  # noqa: F81
     # After cancel, the lock is released and a direct consolidate works again.
     result = l1.rpc.call("consolidate-cancel", {})
     assert result["result"] == "Canceled"
-    wait_for(lambda: l1.daemon.is_in_log(r"consolidate_below CANCELED"))
     result = l1.rpc.call("consolidate", {"feerate": 8500, "min_utxos": 5})
     assert result["num_utxos_consolidating"] == 5
+
+
+def test_arg_validation(node_factory, get_plugin):  # noqa: F811
+    """Invalid arguments are rejected upfront without locking or persisting."""
+    l1 = node_factory.get_node(
+        options={
+            "plugin": get_plugin,
+            "log-level": "debug",
+            "consolidator-interval": 2,
+            "consolidator-persist": True,
+        }
+    )
+    l1.fundwallet(100_000)
+    l1.fundwallet(100_000)
+    l1.fundwallet(100_000)
+    l1.fundwallet(100_000)
+
+    # min_utxos < 2 must be rejected.
+    with pytest.raises(RpcError, match=r"min_utxos must be at least 2"):
+        l1.rpc.call("consolidate", {"feerate": 8500, "min_utxos": 0})
+    with pytest.raises(RpcError, match=r"min_utxos must be at least 2"):
+        l1.rpc.call("consolidate", {"feerate": 8500, "min_utxos": 1})
+
+    # Unknown object keys must be rejected instead of falling back to defaults.
+    with pytest.raises(RpcError, match=r"Unknown argument: fee_rate"):
+        l1.rpc.call("consolidate", {"fee_rate": 8500, "min_utxos": 2})
+    with pytest.raises(RpcError, match=r"Unknown argument: min_utxo"):
+        l1.rpc.call("consolidate", {"feerate": 8500, "min_utxo": 2})
+
+    # consolidate-below must reject missing/zero/invalid args upfront.
+    with pytest.raises(RpcError, match=r"Missing required feerate argument"):
+        l1.rpc.call("consolidate-below", {})
+    with pytest.raises(RpcError, match=r"Feerate must be greater than 0"):
+        l1.rpc.call("consolidate-below", {"feerate": 0, "min_utxos": 2})
+    with pytest.raises(RpcError, match=r"min_utxos must be at least 2"):
+        l1.rpc.call("consolidate-below", {"feerate": 8000, "min_utxos": 0})
+    with pytest.raises(RpcError, match=r"Unknown argument: fee_rate"):
+        l1.rpc.call("consolidate-below", {"fee_rate": 8000, "min_utxos": 2})
+
+    # None of the rejected consolidate-below calls should have persisted or locked.
+    storage = l1.rpc.call(
+        "listdatastore", {"key": ["consolidator", "consolidate-below"]}
+    )["datastore"]
+    assert len(storage) == 0
+
+    # Omitting feerate on direct consolidate defaults to blockcount:6 and succeeds.
+    result = l1.rpc.call("consolidate", {"min_utxos": 3})
+    assert result["num_utxos_consolidating"] == 3
+
+
+def test_below_high_threshold_and_sync_cancel(node_factory, get_plugin):  # noqa: F811
+    """consolidate-below accepts thresholds above max_acceptable and cancels synchronously."""
+    l1 = node_factory.get_node(
+        options={
+            "plugin": get_plugin,
+            "log-level": "debug",
+            "consolidator-interval": 60,
+            "consolidator-persist": True,
+        }
+    )
+    for _ in range(5):
+        l1.fundwallet(100_000)
+
+    # Cancel must complete synchronously even with a long interval (60s),
+    # immediately releasing the lock and deleting the persisted datastore entry.
+    assert l1.rpc.call("consolidate-below", {"feerate": 8000, "min_utxos": 3}) == {
+        "result": "OK"
+    }
+    wait_for(
+        lambda: l1.daemon.is_in_log(
+            r"Feerate not low enough yet: Current:44000perkb Wanted:<8000perkb"
+        )
+    )
+    assert l1.rpc.call("consolidate-cancel", {}) == {"result": "Canceled"}
+    storage = l1.rpc.call(
+        "listdatastore", {"key": ["consolidator", "consolidate-below"]}
+    )["datastore"]
+    assert len(storage) == 0
+
+    # Immediately starting a new consolidate-below with a threshold well above
+    # CLN's max_acceptable must succeed without waiting.
+    max_acceptable = l1.rpc.feerates("perkb")["perkb"]["max_acceptable"]
+    assert l1.rpc.call(
+        "consolidate-below", {"feerate": max_acceptable * 10, "min_utxos": 3}
+    ) == {"result": "OK"}
+    wait_for(lambda: l1.daemon.is_in_log(r"consolidate_below: SUCCESS:"))
+
+
+def test_option_validation(node_factory, get_plugin):  # noqa: F811
+    """Invalid option values disable the plugin with accurate range messages."""
+    l1 = node_factory.get_node(options={"log-level": "debug"})
+
+    with pytest.raises(
+        RpcError,
+        match=r"consolidator-interval outside of valid range \[1,9223372036854775807\]",
+    ):
+        l1.rpc.call(
+            "plugin",
+            {
+                "subcommand": "start",
+                "plugin": str(get_plugin),
+                "consolidator-interval": 0,
+            },
+        )
+
+    with pytest.raises(
+        RpcError, match=r"consolidator-feemulti outside of allowed range \[0\.3,3\.0\]"
+    ):
+        l1.rpc.call(
+            "plugin",
+            {
+                "subcommand": "start",
+                "plugin": str(get_plugin),
+                "consolidator-feemulti": "0.2",
+            },
+        )
+
+
+def test_persist_false_clears_stale_datastore_entry(node_factory, get_plugin):  # noqa: F811
+    """Restarting with consolidator-persist=false clears any stale persisted entry."""
+    l1 = node_factory.get_node(options={"log-level": "debug"})
+    l1.fundwallet(100_000)
+    l1.fundwallet(100_000)
+    l1.fundwallet(100_000)
+
+    l1.rpc.call(
+        "plugin",
+        {
+            "subcommand": "start",
+            "plugin": str(get_plugin),
+            "consolidator-interval": 2,
+            "consolidator-persist": True,
+        },
+    )
+    l1.rpc.call("consolidate-below", {"feerate": 8000, "min_utxos": 2})
+    wait_for(lambda: l1.daemon.is_in_log(r"Feerate not low enough yet"))
+
+    # Restart with persist disabled: the stale datastore entry must be cleared on startup.
+    l1.rpc.call("plugin", {"subcommand": "stop", "plugin": "consolidator"})
+    l1.rpc.call(
+        "plugin",
+        {
+            "subcommand": "start",
+            "plugin": str(get_plugin),
+            "consolidator-interval": 2,
+            "consolidator-persist": False,
+        },
+    )
+    wait_for(
+        lambda: len(
+            l1.rpc.call("listdatastore", {"key": ["consolidator", "consolidate-below"]})[
+                "datastore"
+            ]
+        )
+        == 0
+    )
+
+    # Re-enabling persist later must not resurrect the old job from run 1.
+    l1.rpc.call("plugin", {"subcommand": "stop", "plugin": "consolidator"})
+    l1.rpc.call(
+        "plugin",
+        {
+            "subcommand": "start",
+            "plugin": str(get_plugin),
+            "consolidator-interval": 2,
+            "consolidator-persist": True,
+        },
+    )
+    wait_for(
+        lambda: l1.daemon.is_in_log(
+            r"Loading persisted consolidate command: No consolidate job found"
+        )
+    )
