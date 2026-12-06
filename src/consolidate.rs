@@ -1,7 +1,7 @@
 use std::{path::Path, str::FromStr, time::Duration};
 
 use anyhow::anyhow;
-use bitcoin::hashes::sha256::Hash as Sha256;
+use bitcoin::{ScriptBuf, hashes::sha256::Hash as Sha256};
 use cln_plugin::Plugin;
 use cln_rpc::{
     ClnRpc,
@@ -33,6 +33,60 @@ use crate::{
     PluginState,
     parse::{get_blockcount_feerate, parse_consolidate_args, parse_consolidate_below_args},
 };
+
+/// Bitcoin Core's `MAX_STANDARD_TX_WEIGHT` (400,000 WU = 100,000 vbytes).
+const MAX_STANDARD_TX_WEIGHT: usize = 400_000;
+/// Worst-case non-input transaction weight:
+/// version (16) + segwit marker/flag (2) + 3-byte input count varint (12)
+/// + 1-byte output count varint (4) + P2TR destination output (172)
+/// + possible P2TR emergency-reserve change output (172) + locktime (16) = 394 WU.
+const TX_BASE_WEIGHT: usize = 394;
+
+fn compact_size_len(n: usize) -> usize {
+    match n {
+        0..=252 => 1,
+        253..=0xffff => 3,
+        0x1_0000..=0xffff_ffff => 5,
+        _ => 9,
+    }
+}
+
+/// Conservative upper-bound input weight (in weight units) derived from the
+/// UTXO's `scriptPubKey` (and optional `redeemscript`), keeping the resulting
+/// consolidation transaction within `MAX_STANDARD_TX_WEIGHT`.
+fn estimate_input_weight(scriptpubkey_hex: &str, redeemscript_hex: Option<&str>) -> usize {
+    // Non-witness input fields: prevout txid (32) + vout (4) + scriptSig len (1) + sequence (4) = 41 bytes.
+    const BASE_INPUT_WEIGHT: usize = 41 * 4;
+    // Witness item count (1) + max ECDSA DER sig (1 + 73) + compressed pubkey (1 + 33) = 109 WU.
+    const P2WPKH_WITNESS_WEIGHT: usize = 1 + 1 + 73 + 1 + 33;
+
+    let Ok(script) = ScriptBuf::from_hex(scriptpubkey_hex) else {
+        return 600;
+    };
+
+    if script.is_p2tr() {
+        // Keypath spend: witness item count (1) + push len (1) + 64-byte Schnorr sig (65 with explicit sighash).
+        BASE_INPUT_WEIGHT + 1 + 1 + 65
+    } else if script.is_p2wpkh() {
+        BASE_INPUT_WEIGHT + P2WPKH_WITNESS_WEIGHT
+    } else if script.is_p2sh() {
+        // P2SH-P2WPKH: 23-byte scriptSig (1 pushbyte + 22-byte witness program) + P2WPKH witness.
+        BASE_INPUT_WEIGHT + 23 * 4 + P2WPKH_WITNESS_WEIGHT
+    } else if script.is_p2wsh() {
+        // Witness script (e.g. anchor to_remote CSV or 2-of-2): budget item count + OP_0 dummy + up to 2 sigs + redeemscript.
+        if let Some(rs_hex) = redeemscript_hex {
+            let rs_len = rs_hex.len() / 2;
+            BASE_INPUT_WEIGHT + 2 + 2 * (1 + 73) + compact_size_len(rs_len) + rs_len
+        } else {
+            440
+        }
+    } else if script.is_p2pkh() {
+        // Legacy P2PKH: 108-byte scriptSig (max 73-byte DER sig + 33-byte pubkey + push bytes), non-witness x4.
+        BASE_INPUT_WEIGHT + 108 * 4
+    } else {
+        600
+    }
+}
 
 pub async fn consolidate(
     plugin: Plugin<PluginState>,
@@ -88,6 +142,8 @@ async fn consolidate_inner(
 
     utxos.sort_by_key(|u| u.amount_msat.msat());
     let mut emerg_utxo_found = false;
+    let mut tx_weight = TX_BASE_WEIGHT;
+    let mut weight_capped = false;
     for utxo in &utxos {
         if utxo.reserved {
             continue;
@@ -102,6 +158,15 @@ async fn consolidate_inner(
         if 70 * u64::from(feerate) > utxo.amount_msat.msat() {
             continue;
         }
+        let input_weight = estimate_input_weight(&utxo.scriptpubkey, utxo.redeemscript.as_deref());
+        let next_weight = tx_weight
+            .checked_add(input_weight)
+            .ok_or_else(|| anyhow!("Transaction weight overflow"))?;
+        if next_weight > MAX_STANDARD_TX_WEIGHT {
+            weight_capped = true;
+            continue;
+        }
+        tx_weight = next_weight;
         cons_utxos.push(Outpoint {
             txid: Sha256::from_str(&utxo.txid)?,
             outnum: utxo.output,
@@ -109,6 +174,13 @@ async fn consolidate_inner(
     }
 
     if cons_utxos.is_empty() || cons_utxos.len() < min_utxos_count {
+        if weight_capped {
+            return Err(anyhow!(
+                "Cannot fit min_utxos ({}) within standard tx weight limit (max {} UTXO's fit)",
+                min_utxos_count,
+                cons_utxos.len()
+            ));
+        }
         return Err(anyhow!(
             "Not enough UTXO's to consolidate: Current:{} Wanted:>={}",
             cons_utxos.len(),
