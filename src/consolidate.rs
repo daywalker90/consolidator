@@ -1,8 +1,4 @@
-use std::{
-    path::Path,
-    str::FromStr,
-    time::{Duration, Instant},
-};
+use std::{path::Path, str::FromStr, time::Duration};
 
 use anyhow::anyhow;
 use bitcoin::hashes::sha256::Hash as Sha256;
@@ -157,39 +153,44 @@ pub async fn consolidate_below(
     )
     .await?;
 
-    let cancel_rx = {
+    let mut cancel_rx = {
         let mut is_running = plugin.state().consolidate_lock.lock().unwrap();
         if *is_running {
             return Err(anyhow!("Already have a consolidate-below running!"));
         }
         *is_running = true;
         plugin.state().consolidate_cancel.send(false).unwrap();
+        plugin.state().below_running.send(true).unwrap();
         plugin.state().consolidate_cancel.subscribe()
     };
 
     if plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap() {
         if let Err(e) = save_consolidate(&mut rpc, args.clone()).await {
             *plugin.state().consolidate_lock.lock().unwrap() = false;
+            let _ = plugin.state().below_running.send(false);
             return Err(e);
         }
     }
 
     task::spawn(async move {
-        let interval = u64::try_from(plugin.option(&OPT_CONSOLIDATE_INTERVAL).unwrap()).unwrap();
-        let mut now = Instant::now();
+        let interval = Duration::from_secs(
+            u64::try_from(plugin.option(&OPT_CONSOLIDATE_INTERVAL).unwrap()).unwrap(),
+        );
         let mut first_run = true;
         loop {
-            if *cancel_rx.borrow() {
+            if *cancel_rx.borrow_and_update() {
                 log::info!("consolidate_below CANCELED");
                 _ = del_consolidate(&mut rpc).await;
                 *plugin.state().consolidate_lock.lock().unwrap() = false;
+                let _ = plugin.state().below_running.send(false);
                 break;
             }
-            if !first_run && now.elapsed().as_secs() < interval {
-                time::sleep(Duration::from_millis(200)).await;
-                continue;
+            if !first_run {
+                tokio::select! {
+                    () = time::sleep(interval) => {},
+                    _ = cancel_rx.changed() => continue,
+                }
             }
-            now = Instant::now();
             first_run = false;
 
             let Ok(feerates_resp) = rpc
@@ -238,6 +239,7 @@ pub async fn consolidate_below(
                         log::info!("consolidate_below: SUCCESS: {o}");
                         _ = del_consolidate(&mut rpc).await;
                         *plugin.state().consolidate_lock.lock().unwrap() = false;
+                        let _ = plugin.state().below_running.send(false);
                         break;
                     }
                     Err(e) => {
@@ -261,6 +263,8 @@ pub async fn consolidate_cancel(
     _args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
     plugin.state().consolidate_cancel.send(true)?;
+    let mut running_rx = plugin.state().below_running.subscribe();
+    let _ = running_rx.wait_for(|running| !*running).await;
     Ok(json!({"result":"Canceled"}))
 }
 

@@ -78,10 +78,13 @@ async fn main() -> Result<(), anyhow::Error> {
         None => return Err(anyhow!("Error configuring the plugin!")),
     };
     let (consolidate_cancel_tx, consolidate_cancel_rx) = channel(false);
+    let (below_running_tx, below_running_rx) = channel(false);
     let state = PluginState {
         consolidate_lock: Arc::new(Mutex::new(false)),
         consolidate_cancel: Arc::new(consolidate_cancel_tx),
         _consolidate_cancel_rx: Arc::new(consolidate_cancel_rx),
+        below_running: Arc::new(below_running_tx),
+        _below_running_rx: Arc::new(below_running_rx),
     };
     match confplugin.start(state).await {
         Ok(plugin) => {
@@ -117,4 +120,6 @@ pub struct PluginState {
     // Keeps a receiver alive so that `consolidate_cancel` never sends into
     // a channel with no receivers when no task is running.
     _consolidate_cancel_rx: Arc<Receiver<bool>>,
+    below_running: Arc<Sender<bool>>,
+    _below_running_rx: Arc<Receiver<bool>>,
 }
