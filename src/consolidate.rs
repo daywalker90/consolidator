@@ -99,7 +99,7 @@ async fn consolidate_inner(
         if utxo.status != ListfundsOutputsStatus::CONFIRMED {
             continue;
         }
-        if !emerg_utxo_found && utxo.amount_msat.msat() >= emergency_msat {
+        if emergency_msat > 0 && !emerg_utxo_found && utxo.amount_msat.msat() >= emergency_msat {
             emerg_utxo_found = true;
             continue;
         }
