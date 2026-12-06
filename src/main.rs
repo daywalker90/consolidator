@@ -89,7 +89,7 @@ async fn async_main() -> Result<(), anyhow::Error> {
     let (consolidate_cancel_tx, consolidate_cancel_rx) = channel(false);
     let (below_running_tx, below_running_rx) = channel(false);
     let state = PluginState {
-        consolidate_lock: Arc::new(Mutex::new(false)),
+        consolidate_lock: Arc::new(Mutex::new(None)),
         consolidate_cancel: Arc::new(consolidate_cancel_tx),
         _consolidate_cancel_rx: Arc::new(consolidate_cancel_rx),
         below_running: Arc::new(below_running_tx),
@@ -122,9 +122,15 @@ async fn async_main() -> Result<(), anyhow::Error> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActiveJob {
+    Consolidate,
+    ConsolidateBelow,
+}
+
 #[derive(Debug, Clone)]
 pub struct PluginState {
-    consolidate_lock: Arc<Mutex<bool>>,
+    consolidate_lock: Arc<Mutex<Option<ActiveJob>>>,
     consolidate_cancel: Arc<Sender<bool>>,
     // Keeps a receiver alive so that `consolidate_cancel` never sends into
     // a channel with no receivers when no task is running.
