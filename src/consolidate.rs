@@ -118,10 +118,9 @@ async fn consolidate_inner(
     plugin: &Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
-    let mut rpc = ClnRpc::new(
-        Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file),
-    )
-    .await?;
+    let rpc_path =
+        Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file);
+    let mut rpc = ClnRpc::new(&rpc_path).await?;
     let feerates = rpc
         .call_typed(&FeeratesRequest {
             style: FeeratesStyle::PERKB,
@@ -228,10 +227,9 @@ pub async fn consolidate_below(
 ) -> Result<serde_json::Value, anyhow::Error> {
     let (feerate, min_utxos_count) = parse_consolidate_below_args(&args)?;
 
-    let mut rpc = ClnRpc::new(
-        Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file),
-    )
-    .await?;
+    let rpc_path =
+        Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file);
+    let mut rpc = ClnRpc::new(&rpc_path).await?;
 
     let mut cancel_rx = {
         let mut active = plugin.state().consolidate_lock.lock().unwrap();
@@ -278,14 +276,20 @@ pub async fn consolidate_below(
             }
             first_run = false;
 
-            let Ok(feerates_resp) = rpc
+            let feerates_resp = match rpc
                 .call_typed(&FeeratesRequest {
                     style: FeeratesStyle::PERKB,
                 })
                 .await
-            else {
-                log::info!("consolidate_below: Could not get feerates");
-                continue;
+            {
+                Ok(resp) => resp,
+                Err(e) => {
+                    log::info!("consolidate_below: Could not get feerates: {e}");
+                    if let Ok(new_rpc) = ClnRpc::new(&rpc_path).await {
+                        rpc = new_rpc;
+                    }
+                    continue;
+                }
             };
             let Some(feerates) = feerates_resp.perkb else {
                 log::info!("consolidate_below: Feerates did not return perkb object");
