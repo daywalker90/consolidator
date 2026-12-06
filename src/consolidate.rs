@@ -244,7 +244,8 @@ pub async fn consolidate_below(
         plugin.state().consolidate_cancel.subscribe()
     };
 
-    if plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap() {
+    let persist = plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap();
+    if persist {
         if let Err(e) = save_consolidate(&mut rpc, args.clone()).await {
             *plugin.state().consolidate_lock.lock().unwrap() = None;
             let _ = plugin.state().below_running.send(false);
@@ -260,7 +261,11 @@ pub async fn consolidate_below(
         loop {
             if *cancel_rx.borrow_and_update() {
                 log::info!("consolidate_below CANCELED");
-                _ = del_consolidate(&mut rpc).await;
+                if persist {
+                    if let Err(e) = del_consolidate(&mut rpc).await {
+                        log::warn!("consolidate_below: Could not delete persisted job: {e}");
+                    }
+                }
                 *plugin.state().consolidate_lock.lock().unwrap() = None;
                 let _ = plugin.state().below_running.send(false);
                 break;
@@ -317,7 +322,13 @@ pub async fn consolidate_below(
                 {
                     Ok(o) => {
                         log::info!("consolidate_below: SUCCESS: {o}");
-                        _ = del_consolidate(&mut rpc).await;
+                        if persist {
+                            if let Err(e) = del_consolidate(&mut rpc).await {
+                                log::warn!(
+                                    "consolidate_below: Could not delete persisted job: {e}"
+                                );
+                            }
+                        }
                         *plugin.state().consolidate_lock.lock().unwrap() = None;
                         let _ = plugin.state().below_running.send(false);
                         break;
@@ -360,7 +371,7 @@ async fn save_consolidate(rpc: &mut ClnRpc, args: serde_json::Value) -> Result<(
     Ok(())
 }
 
-async fn del_consolidate(rpc: &mut ClnRpc) -> Result<(), anyhow::Error> {
+pub async fn del_consolidate(rpc: &mut ClnRpc) -> Result<(), anyhow::Error> {
     rpc.call_typed(&DeldatastoreRequest {
         generation: None,
         key: vec!["consolidator".to_owned(), "consolidate-below".to_owned()],
