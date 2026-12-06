@@ -15,7 +15,13 @@ use cln_plugin::{
     },
 };
 use cln_rpc::ClnRpc;
-use consolidate::{consolidate, consolidate_below, consolidate_cancel, load_consolidate};
+use consolidate::{
+    consolidate,
+    consolidate_below,
+    consolidate_cancel,
+    del_consolidate,
+    load_consolidate,
+};
 use parse::check_options;
 use tokio::sync::watch::{Receiver, Sender, channel};
 
@@ -97,12 +103,12 @@ async fn async_main() -> Result<(), anyhow::Error> {
     };
     match confplugin.start(state).await {
         Ok(plugin) => {
+            let mut rpc = ClnRpc::new(
+                Path::new(&plugin.configuration().lightning_dir)
+                    .join(&plugin.configuration().rpc_file),
+            )
+            .await?;
             if plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap() {
-                let mut rpc = ClnRpc::new(
-                    Path::new(&plugin.configuration().lightning_dir)
-                        .join(&plugin.configuration().rpc_file),
-                )
-                .await?;
                 match load_consolidate(&mut rpc).await {
                     Ok(args) => match consolidate_below(plugin.clone(), args.clone()).await {
                         Ok(_co) => log::info!(
@@ -114,6 +120,8 @@ async fn async_main() -> Result<(), anyhow::Error> {
                     },
                     Err(e) => log::info!("Loading persisted consolidate command: {e}"),
                 }
+            } else if let Err(e) = del_consolidate(&mut rpc).await {
+                log::debug!("Clearing persisted consolidate command: {e}");
             }
 
             plugin.join().await
