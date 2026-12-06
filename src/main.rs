@@ -42,7 +42,7 @@ const OPT_CONSOLIDATE_FEE_MULTI: DefaultStringConfigOption = ConfigOption::new_s
 const OPT_CONSOLIDATE_PERSIST: DefaultBooleanConfigOption = ConfigOption::new_bool_with_default(
     "consolidator-persist",
     false,
-    "If a `consolidate-below` should be persistent betweend plugin/node restarts.",
+    "Keep an active `consolidate-below` task across plugin and node restarts.",
 );
 const OPT_FEE_BLOCKCOUNT: u32 = 6;
 
