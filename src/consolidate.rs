@@ -112,7 +112,7 @@ async fn consolidate_inner(
         });
     }
 
-    if cons_utxos.len() < min_utxos_count {
+    if cons_utxos.is_empty() || cons_utxos.len() < min_utxos_count {
         return Err(anyhow!(
             "Not enough UTXO's to consolidate: Current:{} Wanted:>={}",
             cons_utxos.len(),

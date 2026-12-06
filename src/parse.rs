@@ -1,8 +1,8 @@
-use anyhow::{anyhow, Context, Error};
+use anyhow::{Context, Error, anyhow};
 use cln_plugin::ConfiguredPlugin;
 use cln_rpc::model::responses::FeeratesPerkb;
 
-use crate::{PluginState, OPT_CONSOLIDATE_FEE_MULTI, OPT_CONSOLIDATE_INTERVAL, OPT_FEE_BLOCKCOUNT};
+use crate::{OPT_CONSOLIDATE_FEE_MULTI, OPT_CONSOLIDATE_INTERVAL, OPT_FEE_BLOCKCOUNT, PluginState};
 
 pub fn parse_consolidate_args(
     args: &serde_json::Value,
@@ -48,6 +48,10 @@ pub fn parse_consolidate_args(
         }
         _ => return Err(anyhow!("Unsupported argument object")),
     };
+
+    if min_utxos_count < 2 {
+        return Err(anyhow!("min_utxos must be at least 2"));
+    }
 
     if feerate < feerates.min_acceptable {
         return Err(anyhow!(
