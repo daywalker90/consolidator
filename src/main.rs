@@ -63,8 +63,10 @@ async fn async_main() -> Result<(), anyhow::Error> {
     let confplugin = match Builder::new(tokio::io::stdin(), tokio::io::stdout())
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("consolidate", consolidate)
-                .description("Consolidate UTXO's with given feerate (in perkb) now")
-                .usage("feerate [min_utxos]"),
+                .description(
+                    "Consolidate UTXOs now with the given feerate in perkb (default: blockcount:6)",
+                )
+                .usage("[feerate] [min_utxos]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("consolidate-below", consolidate_below)

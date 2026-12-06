@@ -52,9 +52,9 @@ Note: Release binaries are built using the ``optimized`` profile.
 
 :warning: All feerates used in this plugin are *perkb* aka `(sat/vbyte)*1000`
 
-* ``consolidate`` *feerate* [*min_utxos*] 
+* ``consolidate`` [*feerate*] [*min_utxos*]
 
-Consolidate UTXO's NOW with the given *feerate* (in perkb). Optionally specify the minimum amount of UTXO's to consolidate with *min_utxos* (Default: 10). Returns a json object with ``num_utxos_consolidating``, ``tx`` and ``txid``
+Consolidate UTXOs now at `feerate` (in `perkb`). If you omit `feerate`, the plugin uses CLN's `blockcount:6` feerate. Set `min_utxos` to the minimum number of UTXOs to consolidate (default: `10`). Returns a JSON object with `num_utxos_consolidating`, `tx`, and `txid`.
 * ``consolidate-below`` *feerate* [*min_utxos*] 
 
 Spawn a background task to check if CLN's *blockcount:6* feerate dropped below the given *feerate* (in perkb) and execute a consolidation once with CLN's *blockcount:6* feerate. Optionally specify the minimum amount of UTXO's to consolidate with *min_utxos* (Default: 10). Feerate is checked every ``consolidator-interval`` seconds (Defaults to 3600, aka 1 hour). Returns ``result``:``OK`` if the task was spawned, watch your logs for any problems or status updates
