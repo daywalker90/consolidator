@@ -67,14 +67,17 @@ Cancel the running background task started by ``consolidate-below``
 * Consolidator only considers UTXO's that are:
 * * CONFIRMED
 * * NOT RESERVED
-* * Greater in value than the fee they would cause (using 70 bytes for input size).
-* Consolidator will leave the smallest available UTXO that is greater than CLN's ``min-emergency-msat`` value untouched (this is because the withdraw command used by the plugin would just create an extra UTXO for the emergency reserve again)
+* * Greater than or equal in value to their estimated fee (70 bytes per input).
+* When CLN's `min-emergency-msat` is greater than `0`, consolidator skips the smallest eligible UTXO with value `>= min-emergency-msat`. Otherwise, CLN's `withdraw` command creates a new UTXO for the emergency reserve.
+* Consolidation always sends funds to a new P2TR (Taproot) address.
+* Consolidator selects the smallest eligible UTXOs first. It caps inputs by estimated weight at Bitcoin's standard limit (400,000 WU / 100,000 vB). `min_utxos` must be at least `2`.
+* Only one consolidation job can run at a time. The plugin rejects `consolidate` while `consolidate-below` runs, and rejects `consolidate-below` while `consolidate` runs.
 
 # Options
 
 * ``consolidator-interval`` *interval_secs*
-* * Interval the background task from ``consolidate-below`` uses to check the feerate. Defaults to 3600 (1 hour)
+* * Seconds between feerate checks in `consolidate-below`. Must be `>= 1`. Default: `3600` (1 hour).
 * ``consolidator-feemulti``
-* * Fee multiplier used for the feerate of the actual tx of ``consolidate-below``. Is only applied to the actual tx, not during the feerate check. Use this to adjust your time preference of the consolidation tx confirmation. Keep in mind that CLN likes to naturally overshoot the actual feerate a little. Defaults to ``1.1``
+* * Multiplier for the broadcast feerate of `consolidate-below`. Allowed range: `[0.3, 3.0]` (default: `1.1`). The plugin applies it only to the broadcast transaction, not to the trigger check. The plugin clamps the resulting feerate to CLN's acceptable feerate range. Increase this value for faster confirmation. Note that CLN often overshoots the requested feerate slightly.
 * ``consolidator-persist``
 * * Set this for ``consolidate-below`` to be persistent through plugin/node restarts. Default is ``false``
