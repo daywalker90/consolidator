@@ -135,3 +135,80 @@ pub fn get_blockcount_feerate(feerates: &FeeratesPerkb, blockcount: u32) -> Resu
         blockcount:{blockcount} feerate"
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use cln_rpc::model::responses::FeeratesPerkbEstimates;
+    use serde_json::json;
+
+    use super::*;
+
+    fn sample_feerates() -> FeeratesPerkb {
+        FeeratesPerkb {
+            mutual_close: None,
+            opening: None,
+            penalty: None,
+            splice: None,
+            unilateral_anchor_close: None,
+            unilateral_close: None,
+            estimates: vec![FeeratesPerkbEstimates {
+                blockcount: 6,
+                feerate: 10_000,
+                smoothed_feerate: 10_000,
+            }],
+            floor: 1_000,
+            min_acceptable: 7_500,
+            max_acceptable: 50_000,
+        }
+    }
+
+    #[test]
+    fn consolidate_rejects_min_utxos_below_two() {
+        let fr = sample_feerates();
+        assert!(parse_consolidate_args(&json!({"feerate": 10_000, "min_utxos": 0}), &fr).is_err());
+        assert!(parse_consolidate_args(&json!({"feerate": 10_000, "min_utxos": 1}), &fr).is_err());
+        assert_eq!(
+            parse_consolidate_args(&json!({"feerate": 10_000, "min_utxos": 2}), &fr).unwrap(),
+            (10_000, 2)
+        );
+        assert_eq!(
+            parse_consolidate_args(&json!({"feerate": 10_000, "min_utxos": 1_000}), &fr).unwrap(),
+            (10_000, 1_000)
+        );
+    }
+
+    #[test]
+    fn consolidate_rejects_unknown_object_keys() {
+        let fr = sample_feerates();
+        assert!(parse_consolidate_args(&json!({"fee_rate": 10_000}), &fr).is_err());
+        assert!(parse_consolidate_args(&json!({"feerate": 10_000, "min_utxo": 5}), &fr).is_err());
+        assert!(parse_consolidate_below_args(&json!({"fee_rate": 10_000})).is_err());
+    }
+
+    #[test]
+    fn consolidate_defaults_feerate_and_checks_bounds() {
+        let fr = sample_feerates();
+        assert_eq!(
+            parse_consolidate_args(&json!({}), &fr).unwrap(),
+            (10_000, 10)
+        );
+        assert_eq!(
+            parse_consolidate_args(&json!([]), &fr).unwrap(),
+            (10_000, 10)
+        );
+        assert!(parse_consolidate_args(&json!({"feerate": 7_499}), &fr).is_err());
+        assert!(parse_consolidate_args(&json!({"feerate": 50_001}), &fr).is_err());
+    }
+
+    #[test]
+    fn consolidate_below_requires_nonzero_feerate_and_allows_high_threshold() {
+        assert!(parse_consolidate_below_args(&json!({})).is_err());
+        assert!(parse_consolidate_below_args(&json!([])).is_err());
+        assert!(parse_consolidate_below_args(&json!({"min_utxos": 5})).is_err());
+        assert!(parse_consolidate_below_args(&json!({"feerate": 0, "min_utxos": 5})).is_err());
+        assert_eq!(
+            parse_consolidate_below_args(&json!({"feerate": 10_000_000, "min_utxos": 5})).unwrap(),
+            (10_000_000, 5)
+        );
+    }
+}

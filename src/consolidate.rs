@@ -411,3 +411,39 @@ pub async fn load_consolidate(rpc: &mut ClnRpc) -> Result<serde_json::Value, any
         .ok_or_else(|| anyhow!("No consolidate arguments found in db"))?;
     serde_json::from_str(&str_stored).map_err(|e| anyhow!(e))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_weight_estimates_match_script_types() {
+        // P2TR: OP_1 <32-byte key>
+        let p2tr = format!("5120{}", "11".repeat(32));
+        assert_eq!(estimate_input_weight(&p2tr, None), 231);
+        assert_eq!((MAX_STANDARD_TX_WEIGHT - TX_BASE_WEIGHT) / 231, 1729);
+
+        // P2WPKH: OP_0 <20-byte hash>
+        let p2wpkh = format!("0014{}", "22".repeat(20));
+        assert_eq!(estimate_input_weight(&p2wpkh, None), 273);
+        assert_eq!((MAX_STANDARD_TX_WEIGHT - TX_BASE_WEIGHT) / 273, 1463);
+
+        // P2SH-P2WPKH: OP_HASH160 <20-byte hash> OP_EQUAL
+        let p2sh = format!("a914{}87", "33".repeat(20));
+        assert_eq!(estimate_input_weight(&p2sh, None), 365);
+        assert_eq!((MAX_STANDARD_TX_WEIGHT - TX_BASE_WEIGHT) / 365, 1094);
+
+        // P2WSH with 38-byte redeemscript (e.g. CLN anchor to_remote CSV)
+        let p2wsh = format!("0020{}", "44".repeat(32));
+        let redeem = "aa".repeat(38);
+        assert_eq!(estimate_input_weight(&p2wsh, Some(&redeem)), 353);
+        assert_eq!(estimate_input_weight(&p2wsh, None), 440);
+
+        // Legacy P2PKH: OP_DUP OP_HASH160 <20-byte hash> OP_EQUALVERIFY OP_CHECKSIG
+        let p2pkh = format!("76a914{}88ac", "55".repeat(20));
+        assert_eq!(estimate_input_weight(&p2pkh, None), 596);
+
+        // Unrecognized / invalid hex falls back conservatively
+        assert_eq!(estimate_input_weight("not-hex", None), 600);
+    }
+}
