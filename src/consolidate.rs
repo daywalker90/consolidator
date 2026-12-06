@@ -35,7 +35,7 @@ use crate::{
     OPT_CONSOLIDATE_PERSIST,
     OPT_FEE_BLOCKCOUNT,
     PluginState,
-    parse::{get_blockcount_feerate, parse_consolidate_args},
+    parse::{get_blockcount_feerate, parse_consolidate_args, parse_consolidate_below_args},
 };
 
 pub async fn consolidate(
@@ -203,7 +203,7 @@ pub async fn consolidate_below(
                 log::info!("consolidate_below: Feerates did not return perkb object");
                 continue;
             };
-            let (feerate, min_utxos_count) = match parse_consolidate_args(&args, &feerates) {
+            let (feerate, min_utxos_count) = match parse_consolidate_below_args(&args, &feerates) {
                 Ok((f, c)) => (f, c),
                 Err(e) => {
                     log::info!("consolidate_below: {e}");
