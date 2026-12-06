@@ -40,11 +40,20 @@ const OPT_CONSOLIDATE_PERSIST: DefaultBooleanConfigOption = ConfigOption::new_bo
 );
 const OPT_FEE_BLOCKCOUNT: u32 = 6;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), anyhow::Error> {
-    unsafe { std::env::set_var("CLN_PLUGIN_LOG", "cln_plugin=info,cln_rpc=info,debug") };
+fn main() -> Result<(), anyhow::Error> {
+    if std::env::var_os("CLN_PLUGIN_LOG").is_none() {
+        // SAFETY: Called before starting the tokio runtime while still single-threaded.
+        unsafe { std::env::set_var("CLN_PLUGIN_LOG", "cln_plugin=info,cln_rpc=info,debug") };
+    }
     log_panics::init();
 
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async_main())
+}
+
+async fn async_main() -> Result<(), anyhow::Error> {
     let confplugin = match Builder::new(tokio::io::stdin(), tokio::io::stdout())
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("consolidate", consolidate)
