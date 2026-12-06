@@ -84,16 +84,12 @@ pub fn parse_consolidate_args(
     Ok((feerate, min_utxos_count))
 }
 
-pub fn parse_consolidate_below_args(
-    args: &serde_json::Value,
-    feerates: &FeeratesPerkb,
-) -> Result<(u32, usize), Error> {
+pub fn parse_consolidate_below_args(args: &serde_json::Value) -> Result<(u32, usize), Error> {
     let (feerate, min_utxos_count) = parse_raw_args(args)?;
-    let feerate = match feerate {
-        Some(fr) => fr,
-        None => get_blockcount_feerate(feerates, OPT_FEE_BLOCKCOUNT)
-            .context("No feerate provided by user and no feerate provided by CLN")?,
-    };
+    let feerate = feerate.ok_or_else(|| anyhow!("Missing required feerate argument"))?;
+    if feerate == 0 {
+        return Err(anyhow!("Feerate must be greater than 0"));
+    }
     Ok((feerate, min_utxos_count))
 }
 

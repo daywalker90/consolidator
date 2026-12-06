@@ -150,6 +150,8 @@ pub async fn consolidate_below(
     plugin: Plugin<PluginState>,
     args: serde_json::Value,
 ) -> Result<serde_json::Value, anyhow::Error> {
+    let (feerate, min_utxos_count) = parse_consolidate_below_args(&args)?;
+
     let mut rpc = ClnRpc::new(
         Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file),
     )
@@ -202,13 +204,6 @@ pub async fn consolidate_below(
             let Some(feerates) = feerates_resp.perkb else {
                 log::info!("consolidate_below: Feerates did not return perkb object");
                 continue;
-            };
-            let (feerate, min_utxos_count) = match parse_consolidate_below_args(&args, &feerates) {
-                Ok((f, c)) => (f, c),
-                Err(e) => {
-                    log::info!("consolidate_below: {e}");
-                    continue;
-                }
             };
             let blkcnt6_feerate = match get_blockcount_feerate(&feerates, OPT_FEE_BLOCKCOUNT) {
                 Ok(fr) => fr,
