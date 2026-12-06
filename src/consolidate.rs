@@ -155,13 +155,15 @@ pub async fn consolidate_below(
     )
     .await?;
 
-    {
+    let cancel_rx = {
         let mut is_running = plugin.state().consolidate_lock.lock().unwrap();
         if *is_running {
             return Err(anyhow!("Already have a consolidate-below running!"));
         }
         *is_running = true;
-    }
+        plugin.state().consolidate_cancel.send(false).unwrap();
+        plugin.state().consolidate_cancel.subscribe()
+    };
 
     if plugin.option(&OPT_CONSOLIDATE_PERSIST).unwrap() {
         if let Err(e) = save_consolidate(&mut rpc, args.clone()).await {
@@ -172,8 +174,6 @@ pub async fn consolidate_below(
 
     task::spawn(async move {
         let interval = u64::try_from(plugin.option(&OPT_CONSOLIDATE_INTERVAL).unwrap()).unwrap();
-        let cancel_rx = plugin.state().consolidate_cancel.subscribe();
-        plugin.state().consolidate_cancel.send(false).unwrap();
         let mut now = Instant::now();
         let mut first_run = true;
         loop {
