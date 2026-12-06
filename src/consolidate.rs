@@ -224,12 +224,18 @@ pub async fn consolidate_below(
                     .parse::<f64>()
                     .unwrap();
 
-                #[allow(clippy::cast_possible_truncation)]
-                #[allow(clippy::cast_sign_loss)]
+                let min_fr = feerates.min_acceptable;
+                let max_fr = feerates.max_acceptable.max(min_fr);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let target_feerate = (f64::from(blkcnt6_feerate) * fee_multi)
+                    .round()
+                    .clamp(f64::from(min_fr), f64::from(max_fr))
+                    as u32;
+
                 match consolidate_inner(
                     &plugin,
-                    json!({"feerate":(f64::from(blkcnt6_feerate)*fee_multi).round() as u64,
-                           "min_utxos":min_utxos_count}),
+                    json!({"feerate": target_feerate,
+                           "min_utxos": min_utxos_count}),
                 )
                 .await
                 {
