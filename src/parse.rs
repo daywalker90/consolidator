@@ -117,7 +117,7 @@ pub fn check_options(
         return Err(anyhow!(
             "{} outside of valid range [1,{}]",
             OPT_CONSOLIDATE_INTERVAL.name(),
-            u64::MAX
+            i64::MAX
         ));
     }
     Ok(())
