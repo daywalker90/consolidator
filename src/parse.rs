@@ -28,6 +28,11 @@ fn parse_raw_args(args: &serde_json::Value) -> Result<(Option<u32>, usize), Erro
             (feerate, min_utxos_count)
         }
         serde_json::Value::Object(fro) => {
+            for key in fro.keys() {
+                if key != "feerate" && key != "min_utxos" {
+                    return Err(anyhow!("Unknown argument: {key}"));
+                }
+            }
             let feerate = if let Some(ofr) = fro.get("feerate") {
                 Some(u32::try_from(
                     ofr.as_u64().ok_or(anyhow!("Not a valid feerate number"))?,
