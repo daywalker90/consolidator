@@ -108,7 +108,7 @@ pub async fn consolidate(
         *active = Some(ActiveJob::Consolidate);
     }
 
-    let result = consolidate_inner(&plugin, args).await;
+    let result = consolidate_inner(&plugin, args, &mut None).await;
 
     *plugin.state().consolidate_lock.lock().unwrap() = None;
     result
@@ -117,6 +117,7 @@ pub async fn consolidate(
 async fn consolidate_inner(
     plugin: &Plugin<PluginState>,
     args: serde_json::Value,
+    cached_destination: &mut Option<String>,
 ) -> Result<serde_json::Value, anyhow::Error> {
     let rpc_path =
         Path::new(&plugin.configuration().lightning_dir).join(&plugin.configuration().rpc_file);
@@ -195,13 +196,19 @@ async fn consolidate_inner(
         ));
     }
 
-    let destination = rpc
-        .call_typed(&NewaddrRequest {
-            addresstype: Some(NewaddrAddresstype::P2TR),
-        })
-        .await?
-        .p2tr
-        .ok_or(anyhow!("Could not get p2tr address"))?;
+    let destination = match cached_destination {
+        Some(addr) => addr.clone(),
+        None => {
+            let addr = rpc
+                .call_typed(&NewaddrRequest {
+                    addresstype: Some(NewaddrAddresstype::P2TR),
+                })
+                .await?
+                .p2tr
+                .ok_or(anyhow!("Could not get p2tr address"))?;
+            cached_destination.insert(addr).clone()
+        }
+    };
     let withdraw = rpc
         .call_typed(&WithdrawRequest {
             feerate: Some(Feerate::PerKb(feerate)),
@@ -256,6 +263,7 @@ pub async fn consolidate_below(
             u64::try_from(plugin.option(&OPT_CONSOLIDATE_INTERVAL).unwrap()).unwrap(),
         );
         let mut first_run = true;
+        let mut cached_destination: Option<String> = None;
         loop {
             if *cancel_rx.borrow_and_update() {
                 log::info!("consolidate_below CANCELED");
@@ -321,6 +329,7 @@ pub async fn consolidate_below(
                     &plugin,
                     json!({"feerate": target_feerate,
                            "min_utxos": min_utxos_count}),
+                    &mut cached_destination,
                 )
                 .await
                 {
