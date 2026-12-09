@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Cap consolidation transactions at Bitcoin Core's standard weight limit (400,000 WU / 100,000 vB). Estimate input weight by script type and return an error if `min_utxos` cannot fit.
+- Reuse the same unused P2TR address across failed `consolidate-below` retries instead of creating a new address on every interval.
+- Update `README.md`, `consolidate` RPC help, and `consolidator-persist` help text. Document optional `[feerate]`, `consolidator-feemulti`, option bounds, P2TR output, the weight limit, `min_utxos >= 2`, and job locking.
+- Upgrade dependencies.
+
+### Fixed
+- Reject `min_utxos < 2` and block empty UTXO lists before calling `withdraw`. This stops `min_utxos = 0` from sweeping the wallet and stops `min_utxos = 1` from creating 1-input transactions.
+- Check `consolidate-below` arguments before starting the background task and require `feerate > 0`. Invalid calls now return an error right away instead of failing in the background.
+- Stop enforcing CLN's `min_acceptable` and `max_acceptable` bounds on the `consolidate-below` trigger `feerate`. High thresholds now work even when current mempool fees are low.
+- Clamp the `consolidator-feemulti` broadcast feerate to CLN's `[min_acceptable, max_acceptable]` range. Multipliers below or above `1.0` no longer fail repeatedly.
+- Reject unknown keys in JSON object arguments. Typos no longer fall back silently to default `feerate` or `min_utxos` values.
+- Make `consolidate-cancel` wait until the `consolidate-below` task stops and cleans up before returning. Also fix a race that dropped cancellations right after `consolidate-below` started.
+- Do not skip an emergency reserve UTXO when CLN's `min-emergency-msat` is `0`.
+- Delete any stale `consolidate-below` entry from the datastore on startup when `consolidator-persist` is `false`. Log a warning if deleting a saved job fails.
+- Log `feerates` RPC errors in `consolidate-below` and reconnect to CLN's RPC socket on failure.
+- Distinguish between an active `consolidate` job and a `consolidate-below` job in the lock error message.
+- Keep a user-set `CLN_PLUGIN_LOG` environment variable instead of overwriting it.
+- Report `i64::MAX` instead of `u64::MAX` in the range error for `consolidator-interval`.
+
 ## [0.2.5] 2026-08-29
 
 ### Fixed
