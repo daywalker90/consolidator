@@ -31,13 +31,13 @@ mod parse;
 const OPT_CONSOLIDATE_INTERVAL: DefaultIntegerConfigOption = ConfigOption::new_i64_with_default(
     "consolidator-interval",
     3600,
-    "Interval for trying to consolidate with consolidate-below, defaults to 3600s",
+    "Set the interval in seconds between feerate checks for `consolidate-below` (minimum: 1, default: 3600).",
 );
 const OPT_CONSOLIDATE_FEE_MULTI: DefaultStringConfigOption = ConfigOption::new_str_with_default(
     "consolidator-feemulti",
     "1.1",
-    "Fee multiplier applied to the actual consolidation tx, \
-    after the check in consolidate-below was met without the multiplier",
+    "Set the feerate multiplier for the `consolidate-below` broadcast transaction (range: 0.3 to 3.0, default: 1.1). \
+    The plugin does not apply this multiplier to the feerate check.",
 );
 const OPT_CONSOLIDATE_PERSIST: DefaultBooleanConfigOption = ConfigOption::new_bool_with_default(
     "consolidator-persist",
@@ -64,18 +64,20 @@ async fn async_main() -> Result<(), anyhow::Error> {
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("consolidate", consolidate)
                 .description(
-                    "Consolidate UTXOs now with the given feerate in perkb (default: blockcount:6)",
+                    "Consolidate UTXOs now at `feerate` in `perkb` (default: `blockcount:6`).",
                 )
                 .usage("[feerate] [min_utxos]"),
         )
         .rpcmethod_from_builder(
             RpcMethodBuilder::new("consolidate-below", consolidate_below)
-                .description("Wait for feerate to drop below given rate and consolidate then")
+                .description(
+                    "Wait for `blockcount:6` to drop below `feerate` in `perkb`, then consolidate UTXOs once.",
+                )
                 .usage("feerate [min_utxos]"),
         )
         .rpcmethod(
             "consolidate-cancel",
-            "Cancel the current consolidate-below task",
+            "Cancel the active `consolidate-below` task.",
             consolidate_cancel,
         )
         .option(OPT_CONSOLIDATE_INTERVAL)
