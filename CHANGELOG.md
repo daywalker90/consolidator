@@ -1,12 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.6] 2026-12-10
 
 ### Changed
 - Cap consolidation transactions at Bitcoin Core's standard weight limit (400,000 WU / 100,000 vB). Estimate input weight by script type and return an error if `min_utxos` cannot fit.
 - Reuse the same unused P2TR address across failed `consolidate-below` retries instead of creating a new address on every interval.
 - Update `README.md`, `consolidate` RPC help, and `consolidator-persist` help text. Document optional `[feerate]`, `consolidator-feemulti`, option bounds, P2TR output, the weight limit, `min_utxos >= 2`, and job locking.
-- Upgrade dependencies.
+- Upgrade dependencies, including `cln-rpc` 0.8 and `cln-plugin` 0.8.
 
 ### Fixed
 - Reject `min_utxos < 2` and block empty UTXO lists before calling `withdraw`. This stops `min_utxos = 0` from sweeping the wallet and stops `min_utxos = 1` from creating 1-input transactions.
