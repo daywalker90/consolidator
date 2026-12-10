@@ -12,6 +12,7 @@ use cln_rpc::{
             DeldatastoreRequest,
             FeeratesRequest,
             FeeratesStyle,
+            ListconfigsRequest,
             ListdatastoreRequest,
             ListfundsRequest,
             NewaddrAddresstype,
@@ -20,7 +21,7 @@ use cln_rpc::{
         },
         responses::ListfundsOutputsStatus,
     },
-    primitives::{AmountOrAll, Feerate, Outpoint},
+    primitives::{AmountSatOrAll, Feerate, Outpoint},
 };
 use serde_json::json;
 use tokio::{task, time};
@@ -136,16 +137,16 @@ async fn consolidate_inner(
         .await?
         .outputs;
 
-    let raw_configs: serde_json::Value = rpc.call_raw("listconfigs", &json!({})).await?;
-    let emergency_msat = raw_configs
-        .get("configs")
-        .ok_or(anyhow!("malformed configs response"))?
-        .get("min-emergency-msat")
-        .ok_or(anyhow!("min-emergency-msat field empty"))?
-        .get("value_msat")
-        .ok_or(anyhow!("min-emergency-msat value not found"))?
-        .as_u64()
-        .ok_or(anyhow!("min-emergency-msat not a number"))?;
+    let emergency_msat = rpc
+        .call_typed(&ListconfigsRequest {
+            config: Some("min-emergency-msat".to_string()),
+        })
+        .await?
+        .configs
+        .min_emergency_msat
+        .ok_or_else(|| anyhow!("min-emergency-msat field empty"))?
+        .value_msat
+        .msat();
     let mut cons_utxos: Vec<Outpoint> = Vec::new();
 
     utxos.sort_by_key(|u| u.amount_msat.msat());
@@ -215,7 +216,7 @@ async fn consolidate_inner(
             minconf: None,
             utxos: Some(cons_utxos.clone()),
             destination,
-            satoshi: AmountOrAll::All,
+            satoshi: AmountSatOrAll::All,
         })
         .await?;
     // log::debug!(
